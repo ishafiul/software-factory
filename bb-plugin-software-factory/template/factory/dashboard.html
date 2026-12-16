@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Software factory</title>
+<style>
+  :root { color-scheme: light dark; --line: #8884; --card: #8881; }
+  body { margin: 0; padding: 16px; font: 14px/1.4 system-ui, sans-serif; }
+  h1 { font-size: 18px; margin: 0 0 12px; }
+  #board { display: grid; grid-template-columns: repeat(10, minmax(170px, 1fr)); gap: 8px; overflow-x: auto; }
+  .col { border: 1px solid var(--line); border-radius: 8px; padding: 8px; min-height: 120px; }
+  .col h2 { font-size: 12px; text-transform: uppercase; margin: 0 0 8px; }
+  .card { display: block; width: 100%; text-align: left; font: inherit; color: inherit; background: var(--card);
+          border: 1px solid var(--line); border-radius: 6px; padding: 8px; margin-bottom: 8px; cursor: pointer; }
+  .needs { border: 3px solid #e5484d; background: #e5484d22; }
+  .chip { display: inline-block; border-radius: 99px; padding: 0 7px; margin: 3px 3px 0 0; font-size: 11px; background: #8883; }
+  .good { background: #30a46c; color: #fff; }
+  .warn { background: #ffb224; color: #000; }
+  dialog { width: min(800px, 90vw); max-height: 85vh; border: 1px solid var(--line); border-radius: 8px; }
+  pre { white-space: pre-wrap; background: var(--card); padding: 8px; border-radius: 6px; }
+</style>
+</head>
+<body>
+<h1>Software factory <small id="status"></small></h1>
+<div id="board"></div>
+<dialog id="detail"><form method="dialog"><button>Close</button></form><div id="body"></div></dialog>
+<script>
+const STAGES = ["spec", "design", "build", "checks", "review", "approve", "needs-human", "pr-open", "merged", "closed"];
+const board = document.getElementById("board");
+const detail = document.getElementById("detail");
+let last = "";
+
+function el(tag, text, cls) {
+  const node = document.createElement(tag);
+  if (text !== undefined) node.textContent = text;
+  if (cls) node.className = cls;
+  return node;
+}
+
+function tone(value) {
+  const v = String(value).toLowerCase();
+  if (v === "pass" || v === "green") return "good";
+  if (v === "changes" || v === "red" || v === "blocked" || v === "high") return "warn";
+  return "";
+}
+
+function card(job) {
+  const c = el("button", undefined, "card" + (job.stage === "needs-human" ? " needs" : ""));
+  c.append(el("strong", job.id), el("div", job.title || ""));
+  const chips = el("div");
+  chips.append(el("span", job.priority || "?", "chip"));
+  if (job.builderModel) chips.append(el("span", job.builderModel, "chip"));
+  if (job.round) chips.append(el("span", "round " + job.round, "chip"));
+  if (job.checks) chips.append(el("span", "checks " + job.checks, "chip " + tone(job.checks)));
+  if (job.risk) chips.append(el("span", "risk " + job.risk, "chip " + tone(job.risk)));
+  if (job.escalatedToOpus) chips.append(el("span", "escalated to opus", "chip"));
+  if (job.upgraded) chips.append(el("span", "upgraded to review", "chip"));
+  if (job.checkedCommit) chips.append(el("span", String(job.checkedCommit).slice(0, 7), "chip"));
+  for (const [name, verdict] of Object.entries(job.reviews || {})) {
+    chips.append(el("span", name + " " + verdict, "chip " + tone(verdict)));
+  }
+  c.append(chips);
+  if (job.note || job.stopReason) c.append(el("div", [job.stopReason, job.note].filter(Boolean).join(": ")));
+  c.addEventListener("click", () => open(job));
+  return c;
+}
+
+async function open(job) {
+  const body = document.getElementById("body");
+  body.replaceChildren(el("h2", job.id));
+  if (/^https:\/\//.test(job.pr || "")) {
+    const link = el("a", "Open pull request");
+    link.href = job.pr;
+    link.target = "_blank";
+    link.rel = "noopener";
+    body.append(link);
+  }
+  detail.showModal();
+  const files = ["spec.md", "design.md", "build.md", "rework.md"];
+  for (let n = 1; n <= (job.round || 0); n++) {
+    for (const f of ["checks", ...Object.keys(job.reviews || {}).map(name => "review-" + name)]) {
+      files.push("round-" + n + "/" + f + ".md");
+    }
+  }
+  files.push("decision.md");
+  for (const file of files) {
+    const res = await fetch("jobs/" + encodeURIComponent(job.id) + "/" + file, { cache: "no-store" });
+    if (res.ok) body.append(el("h3", file), el("pre", await res.text()));
+  }
+}
+
+async function refresh() {
+  const status = document.getElementById("status");
+  try {
+    const res = await fetch("board.json", { cache: "no-store" });
+    const text = await res.text();
+    status.textContent = "";
+    if (text === last) return;
+    const jobs = JSON.parse(text).jobs || [];
+    board.replaceChildren(...STAGES.map(stage => {
+      const col = el("section", undefined, "col");
+      const mine = jobs.filter(j => j.stage === stage);
+      col.append(el("h2", stage + " (" + mine.length + ")"), ...mine.map(card));
+      return col;
+    }));
+    last = text;
+  } catch (e) {
+    status.textContent = "(cannot read board.json)";
+  }
+}
+
+refresh();
+setInterval(refresh, 2000);
+</script>
+</body>
+</html>

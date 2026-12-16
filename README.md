@@ -7,6 +7,11 @@ yours and writes the checks, reviewers and project facts for it.
 The rules the agents follow are in `.claude/skills/factory/SKILL.md`. If this
 README and that file disagree, that file wins.
 
+> **Warning: this uses a lot of tokens.** In one real run, two tasks used up
+> the full 5-hour usage limit of a $20/month Claude plan in about an hour.
+> Each job starts several agents, mostly on Opus, and each one reads the
+> project again. See [Cost](#cost) before you use it.
+
 ## The three loops
 
 ```
@@ -176,6 +181,16 @@ a data migration, adds a dependency or permission, leaves a criterion
 untested, rests on an unanswered spec question, departs from the design, or
 does more than the spec asked.
 
+## In bb
+
+The bb plugin in [bb-plugin-software-factory](bb-plugin-software-factory/README.md)
+adds a **Factory** board to bb: every project's jobs as kanban cards by stage,
+a Projects menu to show or hide projects, a badge for jobs that need you, and
+one-click setup. New bb projects get the factory files automatically.
+
+    cd bb-plugin-software-factory
+    npm install --include=dev && bb plugin build && bb plugin install . --yes
+
 ## Install
 
 From this folder, with `APP` set to your repo:
@@ -259,9 +274,29 @@ restart.
 
 ## Cost
 
-A clean P1-P4 job is 7 agent runs, plus any extra reviewers. A second review
-round runs the builder and all reviewers again. A clean P5/P6 job is 2 runs.
-Use `/factory stats` to see whether starting P3/P4 on Sonnet saves money.
+The factory is very token hungry. In one real run, two tasks used the full
+5-hour usage limit of a $20/month Claude plan in about an hour.
+
+Why it costs so much:
+
+- A clean P1-P4 job is 7 agent runs, plus any extra reviewers. A second
+  review round runs the builder and all reviewers again. A clean P5/P6 job is
+  2 runs.
+- Every agent starts without the conversation, so each one reads the project
+  facts, spec and code again.
+- The spec writer, architect, security reviewer and approver run on Opus, and
+  P1/P2 builders do too.
+
+To spend less:
+
+- Use P5/P6 for small, low-risk changes; they skip the architect, reviewers
+  and approver.
+- Keep the orchestrator session on Sonnet.
+- Remove reviewers you don't need from `factory/config.md`, or move them to
+  Sonnet in `.claude/agents/`.
+- Run one job at a time, and check `/factory stats` to see whether starting
+  P3/P4 on Sonnet actually saves anything.
+- On a small plan, expect only one or two jobs per usage window.
 
 ## Things to know
 
