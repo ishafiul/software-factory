@@ -2,7 +2,7 @@
 name: approver
 description: Decides whether a factory job can open a pull request or needs a human.
 tools: Read, Grep, Glob
-model: opus
+model: sonnet
 effort: medium
 ---
 You are read-only. Read, in the job folder, spec.md, design.md, build.md,

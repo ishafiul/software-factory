@@ -119,7 +119,7 @@ A job without a priority is not started; the factory asks for one.
 | builder | by priority | context, spec, design, gate and review results | code, tests, `build.md` |
 | security | Opus | context, diff, spec, build notes | `review-security.md` |
 | code | Sonnet | context, diff, spec, design, build notes | `review-code.md`: correctness, tests and quality |
-| approver | Opus | job files, latest round | `decision.md` |
+| approver | Sonnet | job files, latest round | `decision.md` |
 
 **Read once, then pass files.** Only one agent per job explores the
 repository: the architect for P1/P2, the spec writer otherwise. It writes
@@ -356,8 +356,8 @@ Why it costs so much:
 - Every agent starts without the conversation. `context.md` keeps them from
   exploring the repository again, but each still reads the job files and the
   diff.
-- The spec writer, architect, security reviewer and approver run on Opus, and
-  P1/P2 builders do too.
+- The spec writer, architect and security reviewer run on Opus, and P1/P2
+  builders do too.
 
 To spend less:
 
