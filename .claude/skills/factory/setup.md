@@ -50,10 +50,11 @@ After the user agrees:
        |---|---|---|
        | security | opus | always |
        | code | sonnet | always |
-       | quality | sonnet | always |
        | ui | sonnet | ^src/(components|pages)/ |
 
    The Runs column is "always" or an extended regular expression for paths.
+   Every reviewer costs a full agent run per round, so add extras only where
+   the project clearly needs them, and make them path-triggered.
 4. **factory/guard.conf**: keep every existing line, and add this project's:
    - [protected]: CI, lint, format, type-check and test config, coverage
      thresholds, and anything checks.sh relies on.
@@ -66,8 +67,8 @@ After the user agrees:
 5. **factory/architecture.md**: the architecture as it is today. If the file
    exists, keep it and point out where the code differs.
 6. **.claude/agents/**:
-   - Keep `security`, `code` and `quality`, and rewrite their "Check:" list
-     for this stack.
+   - Keep `security` and `code`, and rewrite their "Check:" list for this
+     stack.
    - Create extra reviewers only where the project needs them, for example
      `ui` (screens), `platform` (native or deploy files), `api` (public
      contracts) or `database` (migrations). Copy code.md exactly, including
@@ -81,7 +82,8 @@ After the user agrees:
    origin's default branch.
 
 Never change SKILL.md, setup.md, gate.sh, hooks/, the default lines of
-guard.conf, the priority routing, the verdict lines, agents' tools, or the
+guard.conf, the priority routing, the verdict lines, agents' tools and
+`effort: medium` (extra reviewers get it too), or the
 rules about weakening checks, secrets, merging and pushing. If an agent file
 already exists and was not made by the factory, do not overwrite it: pick
 another name.

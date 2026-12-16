@@ -34,16 +34,16 @@ README and that file disagree, that file wins.
                              │
           preflight: setup pushed, no lock, clean tree, tools
                              ▼
-                    ┌─────────────────┐  QUESTIONS (P1, P2, P5, P6)
+                    ┌─────────────────┐  QUESTIONS (P1, P2, P5, P6),
                     │   spec-writer   ├────────────────────► needs-human
-                    └────────┬────────┘
-              P5/P6 ┌────────┤ P1-P4
-                    │        ▼
-                    │  ┌─────────────────┐  BLOCKED
-                    │  │    architect    ├────────────────────► needs-human
-                    │  └────────┬────────┘
-                    └──────────►│
-                                ▼
+                    └────────┬────────┘  or design BLOCKED (P3, P4)
+               P3-P6 ┌───────┤ P1, P2
+                     │       ▼
+                     │ ┌─────────────────┐  BLOCKED
+                     │ │    architect    ├────────────────────► needs-human
+                     │ └────────┬────────┘
+                     └─────────►│  context.md is written; nobody else
+                                ▼  explores the repo
                     ┌─────────────────┐
           ┌────────►│     builder     │  the only agent that changes files
           │         └────────┬────────┘
@@ -54,10 +54,10 @@ README and that file disagree, that file wins.
           │                  ▼ GREEN
           │                  ├── P5/P6, low risk ──► PR ──► auto-merge after CI
           │                  ▼ P1-P4, or P5/P6 with risky files
-          │    ┌──────────┬──────────┬──────────┬──────────┐
-          │    │ security │   code   │ quality  │ extras*  │  read-only
-          │    └────┬─────┴────┬─────┴────┬─────┴────┬─────┘
-          │         └──────────┴────┬─────┴──────────┘
+          │         ┌──────────┬──────────┬──────────┐
+          │         │ security │   code   │ extras*  │  read-only
+          │         └────┬─────┴────┬─────┴────┬─────┘
+          │              └──────────┼──────────┘
           │                         ▼ wait for all; commit unchanged?
           │   CHANGES, round 1      │   CHANGES, round 2
           └─────────────────────────┼────────────────────► needs-human
@@ -95,7 +95,7 @@ limits. A job can be reworked twice.
 | Priority | spec-writer | architect | builder | reviews and approver | merge |
 |---|---|---|---|---|---|
 | P1, P2 | Opus | Opus | Opus | yes | draft PR; you |
-| P3, P4 | Opus | Opus | Sonnet, then Opus | yes | draft PR; you |
+| P3, P4 | Opus, also designs | skipped | Sonnet, then Opus | yes | draft PR; you |
 | P5, P6 | Sonnet | skipped | Sonnet | only if upgraded | automatic, after CI |
 
 A job without a priority is not started; the factory asks for one.
@@ -104,13 +104,24 @@ A job without a priority is not started; the factory asks for one.
 
 | Agent | Model | Reads | Returns |
 |---|---|---|---|
-| spec-writer | Opus or Sonnet | request, repo | `spec.md` |
-| architect | Opus | spec, architecture, repo | `design.md`, or a proposed `architecture.md` |
-| builder | by priority | spec, design, gate and review results | code, tests, `build.md` |
-| security | Opus | diff, spec, build notes | `review-security.md` |
-| code | Sonnet | diff, spec, build notes | `review-code.md` |
-| quality | Sonnet | diff, design, build notes | `review-quality.md` |
-| approver | Opus | job folder, diff | `decision.md` |
+| spec-writer | Opus or Sonnet | request, repo | `spec.md`; for P3/P4 also `design.md`; for P3-P6 also `context.md` |
+| architect | Opus | spec, architecture, repo | P1/P2: `design.md` and `context.md`; or a proposed `architecture.md` |
+| builder | by priority | context, spec, design, gate and review results | code, tests, `build.md` |
+| security | Opus | context, diff, spec, build notes | `review-security.md` |
+| code | Sonnet | context, diff, spec, design, build notes | `review-code.md`: correctness, tests and quality |
+| approver | Opus | job files, latest round | `decision.md` |
+
+**Read once, then pass files.** Only one agent per job explores the
+repository: the architect for P1/P2, the spec writer otherwise. It writes
+`context.md`: the files involved with line ranges, short quotes of the code to
+change, an example to copy, and the project facts that apply. Every later
+agent works from `context.md`, the job files and the diff, and opens a
+repository file only when those can't answer a specific question. The builder
+lists any such files under "Context gaps" in `build.md`, so you can see when
+`context.md` falls short.
+
+Every agent runs at **medium effort**, set in its file (`effort: medium`) and
+passed again by the orchestrator on each call. High effort is never used.
 
 Only the builder can change files. The others are read-only: each returns its
 document as its final message, and the orchestrator saves it. The
@@ -203,7 +214,7 @@ From this folder, with `APP` set to your repo:
     cp -Rn factory "$APP/"
 
 `-n` keeps files you already have. Before copying, check for agents with the
-same names (`architect`, `security`, `code`, `quality`, `builder`,
+same names (`architect`, `security`, `code`, `builder`,
 `spec-writer`, `approver`). If you already have `.claude/settings.json`, setup
 merges the hook into it.
 
@@ -211,7 +222,8 @@ merges the hook into it.
 
 Needs Claude Code, git, python3, a GitHub repo, and `gh` signed in.
 
-1. Open a new session in your project, with Sonnet as the model.
+1. Open a new session in your project, with Sonnet as the model and medium
+   effort.
 2. Run `/factory setup`. Approve its proposal.
 3. Review the files, then commit and push them to your default branch. The
    gate and hook read from origin, so jobs cannot start before this.
@@ -265,7 +277,7 @@ factory/
   backlog.md                  feature queue         (local)
   .lock                       the running job       (local)
   jobs/<job-id>/              one folder per job    (local)
-    spec.md  design.md  build.md  decision.md  rework.md
+    context.md  spec.md  design.md  build.md  decision.md  rework.md
     round-N/  checks.md  diff.patch  files.txt  review-<name>.md
 ```
 
@@ -279,19 +291,22 @@ The factory is very token hungry. In one real run, two tasks used the full
 
 Why it costs so much:
 
-- A clean P1-P4 job is 7 agent runs, plus any extra reviewers. A second
-  review round runs the builder and all reviewers again. A clean P5/P6 job is
-  2 runs.
-- Every agent starts without the conversation, so each one reads the project
-  facts, spec and code again.
+- A clean P1/P2 job is 6 agent runs, a clean P3/P4 job 5, and a clean P5/P6
+  job 2, plus any extra reviewers. A second review round runs the builder and
+  all reviewers again.
+- Every agent starts without the conversation. `context.md` keeps them from
+  exploring the repository again, but each still reads the job files and the
+  diff.
 - The spec writer, architect, security reviewer and approver run on Opus, and
   P1/P2 builders do too.
 
 To spend less:
 
-- Use P5/P6 for small, low-risk changes; they skip the architect, reviewers
-  and approver.
-- Keep the orchestrator session on Sonnet.
+- Use P5/P6 for small, low-risk changes; they skip the reviewers and
+  approver.
+- Check the builder's "Context gaps" in `build.md`. If it keeps reading the
+  same files, tell the spec writer or architect to include them.
+- Keep the orchestrator session on Sonnet, at medium effort.
 - Remove reviewers you don't need from `factory/config.md`, or move them to
   Sonnet in `.claude/agents/`.
 - Run one job at a time, and check `/factory stats` to see whether starting

@@ -42,22 +42,38 @@ RED, 2 is BLOCKED. Any other exit: run it once more, then needs-human. Copy
 COMMIT and RISK from checks.md into board.json as checkedCommit and risk
 (lowercase), and the result as checks: green, red or blocked.
 
+## Context: read once, then pass files
+Exploring the repository is the most expensive thing an agent does, so only
+one agent per job does it: the one that writes context.md (see routing).
+context.md holds what the job needs from the repository: the relevant files
+with line ranges, short quotes of the code to change or copy, and the project
+facts that apply. Every later agent works from context.md, the job files and
+the diff, and opens other repository files only when those cannot answer a
+specific question.
+
+Give agents file paths, never file contents. Do not read job files or code
+into this conversation beyond the first lines you route on.
+
 ## Agent output
 Only the builder changes files. Every other agent is read-only and returns
-its document as its final message; save it unchanged.
+its documents as its final message; save each one unchanged. An agent that
+returns several files puts each under a line that is exactly
+`=== <file name> ===`, in the order listed below.
 
-| Agent | Saved as | First line, exactly |
+| Agent | Returns | First line of each, exactly |
 |---|---|---|
-| spec-writer | spec.md | `SPEC: READY` or `SPEC: QUESTIONS` |
-| architect, job mode | design.md | `DESIGN: READY` or `DESIGN: BLOCKED` |
+| spec-writer, P1/P2 | spec.md | `SPEC: READY` or `SPEC: QUESTIONS` |
+| spec-writer, P3/P4 | spec.md, design.md, context.md | as for spec.md and design.md; context.md is free |
+| spec-writer, P5/P6 | spec.md, context.md | as for spec.md; context.md is free |
+| architect, job mode (P1/P2) | design.md, context.md | `DESIGN: READY` or `DESIGN: BLOCKED`; context.md is free |
 | each reviewer | round-N/review-<name>.md | `VERDICT: PASS` or `VERDICT: CHANGES` |
 | approver | decision.md | `APPROVE` or `ESCALATE`, then `COMMIT: <sha>` |
 
-The builder writes build.md itself. If an agent errors, returns nothing, or
-its first non-empty line is not exactly one of the allowed values, run it once
-more with the same input and a reminder of the format. If that fails too:
-needs-human, stopReason "bad output from <agent>". Never guess what an agent
-meant.
+The builder writes build.md itself. If an agent errors, returns nothing, is
+missing a file it must return, or a first line is not exactly one of the
+allowed values, run it once more with the same input and a reminder of the
+format. If that fails too: needs-human, stopReason "bad output from <agent>".
+Never guess what an agent meant.
 
 ## Limits
 Count these in board.json. A "pass" is a job's first run or one rework.
@@ -82,13 +98,15 @@ One job runs per checkout. For parallel jobs, use one clone or worktree per
 job; job ids are checked against origin so they do not collide.
 
 ## Priority routing
-Pass `model` on the Agent call; it overrides the agent's frontmatter.
+Pass `model` on the Agent call; it overrides the agent's frontmatter. Always
+pass `effort: "medium"` on every Agent call, whatever the priority. Never use
+high or higher effort.
 
-| Priority | spec-writer | architect | builder | builder checks mode | review, approver | PR |
-|---|---|---|---|---|---|---|
-| P1, P2 | opus | opus | opus | normal | yes | draft; a person merges |
-| P3, P4 | opus | opus | sonnet, then opus | single run while sonnet | yes | draft; a person merges |
-| P5, P6 | sonnet | none | sonnet | normal | only if upgraded | auto-merge |
+| Priority | spec-writer | architect | context.md by | builder | builder checks mode | review, approver | PR |
+|---|---|---|---|---|---|---|---|
+| P1, P2 | opus | opus | architect | opus | normal | yes | draft; a person merges |
+| P3, P4 | opus, also designs | none | spec-writer | sonnet, then opus | single run while sonnet | yes | draft; a person merges |
+| P5, P6 | sonnet | none | spec-writer | sonnet | normal | only if upgraded | auto-merge |
 
 **Escalation.** For P3/P4 jobs, and upgraded P5/P6 jobs, while the builder
 is sonnet: the first RED or any CHANGES starts a NEW opus builder in "normal"
@@ -105,11 +123,12 @@ auto-merged.
    example 042-export-csv. Create factory/jobs/<job-id>/ and add the job to
    board.json, stage "spec".
 2. **Spec.** Spawn spec-writer with the feature text, priority and job folder.
-   Save spec.md. On SPEC: QUESTIONS, P1, P2, P5 and P6 go to needs-human with
-   the questions as the note. P3 and P4 continue; the approver judges the
-   assumptions.
-3. **Design** (P1-P4). Stage "design". Spawn architect in job mode. Save
-   design.md. DESIGN: BLOCKED: needs-human.
+   Save the files it returns for that priority. On SPEC: QUESTIONS, P1, P2, P5
+   and P6 go to needs-human with the questions as the note. P3 and P4
+   continue; the approver judges the assumptions. P3/P4 with DESIGN: BLOCKED:
+   needs-human.
+3. **Design** (P1/P2 only). Stage "design". Spawn architect in job mode. Save
+   design.md and context.md. DESIGN: BLOCKED: needs-human.
 4. **Build.** Stage "build". Spawn builder named `builder-<job-id>` with the
    job folder and checks mode. Save its agent ID and model. Wait for it.
 5. **Gate.** Create the next round folder (round-1, round-2, and so on;
@@ -171,8 +190,10 @@ GREEN. Never merge. Release the lock.
    PR has auto-merge on, run `gh pr merge factory/<job-id> --disable-auto`
    first; step 8 turns it on again for the new commit.
 3. Restart where the job stopped, with fresh limits for this pass:
-   - Stopped at spec: spawn spec-writer with rework.md, continue from Spec.
-   - Stopped at design: spawn architect with rework.md, continue from Design.
+   - Stopped at spec (including a P3/P4 design block): spawn spec-writer with
+     rework.md, continue from Spec.
+   - Stopped at design (P1/P2): spawn architect with rework.md, continue
+     from Design.
    - Otherwise: switch to the job branch and resume the saved builder with
      rework.md. If that fails, spawn a new builder with the saved model (opus
      for P3/P4). Continue from Gate.
@@ -211,7 +232,7 @@ Rewrite it at every stage change and every verdict.
       "redCount": 0, "builderRuns": 1, "agentRuns": 4, "reworks": 0,
       "builderModel": "sonnet", "builderAgentId": "...",
       "escalatedToOpus": false, "upgraded": false,
-      "reviews": {"security": "PASS", "code": "pending", "quality": "pending"},
+      "reviews": {"security": "PASS", "code": "pending"},
       "pr": "", "note": "", "stopReason": ""
     }]}
 
