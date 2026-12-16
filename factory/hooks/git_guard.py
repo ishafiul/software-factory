@@ -1,8 +1,8 @@
 """Claude Code PreToolUse hook for the software factory.
 
 Blocks git and gh commands that would skip the factory's human steps:
-- merging a factory/ branch, unless it is a P5/P6 job whose gate was GREEN
-  with RISK: LOW, using --auto and --match-head-commit <checked commit>
+- merging a factory/ branch, unless it is a P5/P6 job whose full gate run
+  was GREEN with RISK: LOW, using --auto and --match-head-commit <checked commit>
 - marking a factory/ PR ready, approving it, or merging it with --admin
 - while a job runs (factory/.lock exists): force pushes, pushes to the
   default branch, and commits on the default branch
@@ -163,8 +163,8 @@ def check_gh(seg, ctx):
     if job.get("priority") not in {"P5", "P6"} or job.get("upgraded"):
         raise Blocked(f"{job.get('id')} is {job.get('priority')}"
                       f"{' (upgraded)' if job.get('upgraded') else ''}; a person merges it on GitHub.")
-    if job.get("checks") != "green" or job.get("risk") != "low":
-        raise Blocked(f"{job.get('id')} needs a GREEN gate with RISK: LOW before auto-merge.")
+    if job.get("checks") != "green" or job.get("risk") != "low" or job.get("checksMode") != "full":
+        raise Blocked(f"{job.get('id')} needs a GREEN full gate run with RISK: LOW before auto-merge.")
     if "--auto" not in flags:
         raise Blocked("Factory auto-merge must use --auto, so CI has to pass first.")
     sha = flags.get("--match-head-commit")

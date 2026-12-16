@@ -31,3 +31,17 @@ line is exactly `VERDICT: PASS` or `VERDICT: CHANGES`. For CHANGES, list each
 item with file and line, why it matters, and what would fix it. Use CHANGES
 only for real defects, broken project rules or a concrete maintenance
 problem. Put matters of taste under "Suggestions" and still PASS.
+
+## Recheck mode
+In a later round the orchestrator may give you your last review and say
+"recheck mode". The builder has changed the code since that review. Read only
+your last review and, in the round folder, checks.md, fix-files.txt and
+fix.patch (the changes since your last review). Do not reread the full diff
+or the other job files unless the fix diff cannot be judged without them.
+
+- For each CHANGES item in your last review: is it fixed? Say yes or no.
+- Review the fix diff itself, with the same checks, for new problems.
+- Do not raise new items about code outside the fix diff that you already
+  passed.
+
+Return your review in the same format.

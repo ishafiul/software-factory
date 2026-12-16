@@ -35,12 +35,20 @@ If a job has no priority, ask for one. Never guess it.
 Always run the gate from origin's default branch, never the job branch's copy:
 
     git show origin/<D>:factory/gate.sh > "$TMPDIR/factory-gate.sh"
-    bash "$TMPDIR/factory-gate.sh" check <D> <job-id> factory/jobs/<job-id>/round-N
+    bash "$TMPDIR/factory-gate.sh" check <D> <job-id> factory/jobs/<job-id>/round-N <mode> [<since>]
+
+`<mode>` is `quick` inside the loop and `full` once at the end (steps 5 and
+7). Quick runs the fast checks and only the tests related to the changed
+files; full runs everything. Every other gate check (branch, protected files,
+secrets, skipped tests, risk) covers the whole branch in both modes.
+`<since>` is reviewedCommit when the pass has one (see step 6); the gate then
+also writes fix.patch and fix-files.txt, and sets FIX_RISK.
 
 It writes round-N/checks.md, diff.patch and files.txt. Exit 0 is GREEN, 1 is
 RED, 2 is BLOCKED. Any other exit: run it once more, then needs-human. Copy
 COMMIT and RISK from checks.md into board.json as checkedCommit and risk
-(lowercase), and the result as checks: green, red or blocked.
+(lowercase), MODE as checksMode, and the result as checks: green, red or
+blocked. Only a GREEN full run lets a job be approved or merged.
 
 ## Context: read once, then pass files
 Exploring the repository is the most expensive thing an agent does, so only
@@ -66,7 +74,7 @@ returns several files puts each under a line that is exactly
 | spec-writer, P3/P4 | spec.md, design.md, context.md | as for spec.md and design.md; context.md is free |
 | spec-writer, P5/P6 | spec.md, context.md | as for spec.md; context.md is free |
 | architect, job mode (P1/P2) | design.md, context.md | `DESIGN: READY` or `DESIGN: BLOCKED`; context.md is free |
-| each reviewer | round-N/review-<name>.md | `VERDICT: PASS` or `VERDICT: CHANGES` |
+| each reviewer, full or recheck mode | round-N/review-<name>.md | `VERDICT: PASS` or `VERDICT: CHANGES` |
 | approver | decision.md | `APPROVE` or `ESCALATE`, then `COMMIT: <sha>` |
 
 The builder writes build.md itself. If an agent errors, returns nothing, is
@@ -79,7 +87,8 @@ Never guess what an agent meant.
 Count these in board.json. A "pass" is a job's first run or one rework.
 - builderRuns, per pass: every builder spawn or resume. At 6: needs-human.
 - redCount: REDs in a row. At 3: needs-human.
-- Review rounds: 2 per pass.
+- Review rounds: 2 per pass. A round counts only if at least one reviewer
+  runs; a round where every review is carried over does not.
 - reworks: 2 per job. After that, tell the user to start a new job.
 - agentRuns: every agent run, for /factory stats.
 
@@ -131,28 +140,61 @@ auto-merged.
    design.md and context.md. DESIGN: BLOCKED: needs-human.
 4. **Build.** Stage "build". Spawn builder named `builder-<job-id>` with the
    job folder and checks mode. Save its agent ID and model. Wait for it.
-5. **Gate.** Create the next round folder (round-1, round-2, and so on;
-   numbering continues across reworks). Stage "checks". Run the gate.
+5. **Gate (quick).** Create the next round folder (round-1, round-2, and so
+   on; numbering continues across reworks). Stage "checks". Run the gate in
+   quick mode, with reviewedCommit as `<since>` if the pass has one.
    - BLOCKED: needs-human. Never send a BLOCKED job back to the builder.
    - RED: add 1 to redCount. Escalate if that rule applies. Otherwise at 3,
      needs-human; below 3, resume the builder with checks.md and run the gate
      again in the same round folder.
-   - GREEN: set redCount to 0. P5/P6, RISK: LOW, not upgraded: go to 8.
+   - GREEN: set redCount to 0. P5/P6, RISK: LOW, not upgraded: go to 7.
 6. **Review.** Stage "review". Reviewers are the rows of the table in
-   config.md: those marked "always", plus those whose path pattern matches a
-   line of files.txt (`grep -E`). Mark the rest "skipped". Spawn them in
-   parallel with the job folder and round folder. Save each review as it
-   returns and update board.json. Wait for all of them.
-   Then confirm `git rev-parse HEAD` equals checkedCommit and the tree is
-   clean. If not: needs-human, stopReason "tree changed during review".
+   config.md: those whose Runs list has "always" or a pattern that matches a
+   line of files.txt (`grep -E`, one item at a time; items are separated by
+   ", "). Mark the rest "skipped".
+
+   The pass's first review round: spawn each reviewer in **full mode** with
+   the job folder and round folder.
+
+   Later rounds of the pass (reviewedCommit is set and checks.md has a SINCE
+   commit): decide per reviewer, by these rules only:
+   - Its last review in this pass said CHANGES: spawn it in **recheck mode**
+     with the job folder, round folder and its last review file.
+   - It has no review yet in this pass: spawn it in full mode.
+   - Its last review said PASS: spawn it in recheck mode if any item of its
+     Recheck list matches the fix: "always"; "risky" when FIX_RISK is HIGH;
+     or a pattern that matches a line of fix-files.txt (`grep -E`). "never"
+     matches nothing. An empty cell or a config.md without a Recheck column
+     means "always", so older setups stay safe. Otherwise **carry it over**: copy its
+     last review into this round folder, add the line
+     `CARRIED: round-<M> <commit it reviewed>` after the first line, and set
+     its board verdict to "PASS (carried)".
+   - If checks.md says SINCE: none, spawn every reviewer in full mode.
+
+   Spawn the reviewers that run in parallel. Save each review as it returns
+   and update board.json. Wait for all of them. If at least one ran, set
+   reviewedCommit to checkedCommit. Then confirm `git rev-parse HEAD` equals
+   checkedCommit and the tree is clean. If not: needs-human, stopReason
+   "tree changed during review".
    - All PASS: go to 7.
-   - Any CHANGES in the pass's first review round: resume the builder with
-     the round folder (or escalate), then go to 5.
-   - Any CHANGES in the pass's second review round: needs-human.
-7. **Approve.** Stage "approve". Spawn approver. Save decision.md. Continue
-   only if it says APPROVE, its COMMIT equals checkedCommit, and HEAD still
-   equals checkedCommit; otherwise needs-human. Publish as a draft PR.
-8. **Auto-merge** (P5/P6 only). Confirm HEAD equals checkedCommit. Run
+   - Any CHANGES in the pass's first counted review round: resume the
+     builder with the round folder (or escalate), then go to 5.
+   - Any CHANGES in the pass's second counted review round: needs-human.
+7. **Final check (full).** Stage "checks". Confirm HEAD equals
+   checkedCommit. Run the gate in full mode in the same round folder (it
+   replaces checks.md; the commit is the same).
+   - GREEN: go to 8, or for P5/P6, RISK: LOW, not upgraded, go to 9.
+   - RED: the full run found something the quick run missed. Add 1 to
+     redCount, escalate if that rule applies, otherwise resume the builder
+     with checks.md (at 3 REDs: needs-human). Then go to 5. The next review
+     round only rechecks reviewers whose Recheck matches the fix.
+   - BLOCKED: needs-human.
+8. **Approve.** Stage "approve". Spawn approver. Save decision.md. Continue
+   only if it says APPROVE, its COMMIT equals checkedCommit, checks.md says
+   `MODE: full`, and HEAD still equals checkedCommit; otherwise needs-human.
+   Publish as a draft PR.
+9. **Auto-merge** (P5/P6 only). Confirm HEAD equals checkedCommit and
+   checksMode is "full". Run
    `bash "$TMPDIR/factory-gate.sh" can-automerge <D>` (the same origin copy).
    - AUTOMERGE: NO: publish as a normal PR, stage "pr-open", and put the
      reason in the note.
@@ -188,8 +230,9 @@ GREEN. Never merge. Release the lock.
 2. Run preflight checks 2-4 and take the lock. Add 1 to reworks. Append the
    note to factory/jobs/<job-id>/rework.md under "## Rework <n>". If a P5/P6
    PR has auto-merge on, run `gh pr merge factory/<job-id> --disable-auto`
-   first; step 8 turns it on again for the new commit.
-3. Restart where the job stopped, with fresh limits for this pass:
+   first; step 9 turns it on again for the new commit.
+3. Restart where the job stopped, with fresh limits for this pass. Clear
+   reviewedCommit, so the pass's first review round is a full one:
    - Stopped at spec (including a P3/P4 design block): spawn spec-writer with
      rework.md, continue from Spec.
    - Stopped at design (P1/P2): spawn architect with rework.md, continue
@@ -228,11 +271,12 @@ Rewrite it at every stage change and every verdict.
     {"jobs": [{
       "id": "042-export-csv", "title": "Export CSV", "priority": "P3",
       "branch": "factory/042-export-csv", "stage": "review", "round": 1,
-      "checks": "green", "risk": "low", "checkedCommit": "<sha>",
+      "checks": "green", "checksMode": "quick", "risk": "low",
+      "checkedCommit": "<sha>", "reviewedCommit": "",
       "redCount": 0, "builderRuns": 1, "agentRuns": 4, "reworks": 0,
       "builderModel": "sonnet", "builderAgentId": "...",
       "escalatedToOpus": false, "upgraded": false,
-      "reviews": {"security": "PASS", "code": "pending"},
+      "reviews": {"security": "PASS (carried)", "code": "pending"},
       "pr": "", "note": "", "stopReason": ""
     }]}
 

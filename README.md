@@ -49,19 +49,25 @@ README and that file disagree, that file wins.
           │         └────────┬────────┘
           │                  ▼
           │   RED   ┌─────────────────┐  BLOCKED, or 3 REDs
-          ├─────────┤      gate       ├────────────────────► needs-human
-          │         └────────┬────────┘  no model; origin's copy
+          ├─────────┤   gate, quick   ├────────────────────► needs-human
+          │         └────────┬────────┘  no model; origin's copy;
+          │                  │           only tests for changed files
           │                  ▼ GREEN
-          │                  ├── P5/P6, low risk ──► PR ──► auto-merge after CI
-          │                  ▼ P1-P4, or P5/P6 with risky files
-          │         ┌──────────┬──────────┬──────────┐
-          │         │ security │   code   │ extras*  │  read-only
-          │         └────┬─────┴────┬─────┴────┬─────┘
-          │              └──────────┼──────────┘
+          │                  ├── P5/P6, low risk ─────────────────┐
+          │                  ▼ P1-P4, or P5/P6 with risky files    │
+          │         ┌──────────┬──────────┬──────────┐           │
+          │         │ security │   code   │ extras*  │ read-only │
+          │         └────┬─────┴────┬─────┴────┬─────┘           │
+          │              └──────────┼──────────┘                 │
           │                         ▼ wait for all; commit unchanged?
-          │   CHANGES, round 1      │   CHANGES, round 2
-          └─────────────────────────┼────────────────────► needs-human
-                                    ▼ all PASS
+          │   CHANGES, round 1      │   CHANGES, round 2         │
+          ├─────────────────────────┼──────────────► needs-human │
+          │                         ▼ all PASS                   │
+          │   RED   ┌─────────────────┐◄───────────────────────────┘
+          └─────────┤   gate, full    │  every test, once per job
+                    └────────┬────────┘
+                             ├── P5/P6, low risk ──► PR ──► auto-merge after CI
+                             ▼ GREEN, P1-P4
                     ┌─────────────────┐  ESCALATE, or wrong commit
                     │    approver     ├────────────────────► needs-human
                     └────────┬────────┘
@@ -70,6 +76,10 @@ README and that file disagree, that file wins.
 
   * extras are added by setup when the project needs them, for example
     ui, platform, api or database, and run when their files change.
+
+  In round 2 and later, only reviewers that asked for changes, or whose area
+  the fix touched, run again, and they read only the fix. The rest keep their
+  PASS.
 ```
 
 **P3/P4 escalation:** the builder starts on Sonnet. On the first red gate or
@@ -135,7 +145,7 @@ else, or no answer, means one retry, then needs-human.
 |---|---|
 | spec.md | `SPEC: READY` or `SPEC: QUESTIONS` |
 | design.md | `DESIGN: READY` or `DESIGN: BLOCKED` |
-| checks.md | `CHECKS: GREEN`, `RED` or `BLOCKED`, then `COMMIT` and `RISK` |
+| checks.md | `CHECKS: GREEN`, `RED` or `BLOCKED`, then `COMMIT`, `RISK`, `MODE` and, in later rounds, `SINCE` and `FIX_RISK` |
 | review-*.md | `VERDICT: PASS` or `VERDICT: CHANGES` |
 | decision.md | `APPROVE` or `ESCALATE`, then `COMMIT` |
 
@@ -157,12 +167,39 @@ cannot change its own rules.
 It records the commit it checked. Reviews, the approver's decision, the push
 and the merge must all be for that same commit.
 
+**Quick and full checks.** `checks.sh` has two modes, which setup fills in:
+
+| Mode | Runs | When |
+|---|---|---|
+| quick | format, lint and type checks, and only the tests related to the changed files | every builder pass, by the builder and the gate |
+| full | everything CI runs | once, after the reviews pass, before approval or merge |
+
+Only a GREEN full run lets a job be approved or auto-merged. If the full run
+finds something the quick run missed, the job goes back to the builder like
+any red gate. Until setup writes a quick mode, quick runs everything. The
+other gate checks (branch, protected files, secrets, skipped tests, risk)
+always cover the whole branch.
+
+**Targeted rechecks.** In a later review round, the gate also writes the fix
+diff: what changed since the last review. Then, per reviewer:
+
+| Last verdict | The fix touched its area (Recheck in config.md) | Round 2 |
+|---|---|---|
+| CHANGES | any | rechecks: reads its last review and the fix diff only |
+| PASS | yes | rechecks the fix diff |
+| PASS | no | its PASS is carried over, marked `CARRIED:` |
+
+The orchestrator decides this from config.md, not the reviewer. By default,
+security rechecks when the fix touches risky files or the paths setup lists,
+and code rechecks only when it asked for changes. A round where every review
+is carried over does not count towards the limit.
+
 **The hook** (`factory/hooks/git_guard.py`, switched on by
 `.claude/settings.json`) checks every shell command Claude runs in the
 project:
 
-- A factory branch merges only if the job is P5/P6, not upgraded, GREEN with
-  low risk, and the command uses `--auto` and `--match-head-commit` with the
+- A factory branch merges only if the job is P5/P6, not upgraded, GREEN in a
+  full run with low risk, and the command uses `--auto` and `--match-head-commit` with the
   checked commit.
 - Factory PRs are never marked ready, approved or merged with `--admin`.
 - While a job runs: no force pushes, and no pushes or commits to the default
@@ -267,7 +304,7 @@ commit. Click a card to read its files.
 factory/
   gate.sh                     the gate; never edited by setup
   guard.conf                  protected, risky, forbidden and secret patterns
-  checks.sh                   this project's checks; setup fills it in
+  checks.sh                   this project's checks, quick and full; setup fills them in
   hooks/git_guard.py          the hook's rules
   config.md                   branch, tools, reviewers (made by setup)
   project-facts.md            stack and conventions (made by setup)
@@ -279,6 +316,7 @@ factory/
   jobs/<job-id>/              one folder per job    (local)
     context.md  spec.md  design.md  build.md  decision.md  rework.md
     round-N/  checks.md  diff.patch  files.txt  review-<name>.md
+              fix.patch  fix-files.txt          (later review rounds)
 ```
 
 Agents get their context from these files, so a job survives a session
@@ -292,8 +330,8 @@ The factory is very token hungry. In one real run, two tasks used the full
 Why it costs so much:
 
 - A clean P1/P2 job is 6 agent runs, a clean P3/P4 job 5, and a clean P5/P6
-  job 2, plus any extra reviewers. A second review round runs the builder and
-  all reviewers again.
+  job 2, plus any extra reviewers. A second review round runs the builder
+  and, usually, one recheck of the fix diff.
 - Every agent starts without the conversation. `context.md` keeps them from
   exploring the repository again, but each still reads the job files and the
   diff.

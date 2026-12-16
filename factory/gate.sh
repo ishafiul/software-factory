@@ -5,10 +5,14 @@
 # branch cannot change its own gate, checks or guard rules:
 #
 #   git show origin/<default>:factory/gate.sh > "$TMPDIR/factory-gate.sh"
-#   bash "$TMPDIR/factory-gate.sh" check <default> <job-id> <round-dir>
+#   bash "$TMPDIR/factory-gate.sh" check <default> <job-id> <round-dir> <quick|full> [<since>]
 #   bash "$TMPDIR/factory-gate.sh" can-automerge <default>
 #
-# check writes <round-dir>/checks.md, diff.patch and files.txt.
+# check writes <round-dir>/checks.md, diff.patch and files.txt. The mode is
+# passed to checks.sh: quick during the job loop, full once at the end. Every
+# other check runs on the whole branch in both modes. With <since>, the
+# commit the last review round saw, it also writes fix.patch and
+# fix-files.txt: what changed since then.
 # Exit codes: 0 GREEN, 1 RED, 2 BLOCKED, 3 the gate itself failed.
 #
 # This guards against mistakes and shortcuts, not against a determined attacker.
@@ -66,9 +70,10 @@ add() { # add <heading> <body>
 
 # Runs checks.sh with no input and a time limit. Sets checks_rc.
 run_checks() {
-  local limit="$1"
+  local limit="$1" mode="$2" base="$3"
   set -m
-  bash "$work/checks.sh" </dev/null >"$work/checks.out" 2>&1 &
+  FACTORY_CHECK_MODE="$mode" FACTORY_CHANGED_FILES="$work/files.txt" FACTORY_BASE="$base" \
+    bash "$work/checks.sh" </dev/null >"$work/checks.out" 2>&1 &
   local pid=$!
   ( sleep "$limit" && touch "$work/timed-out" && kill -TERM -- "-$pid"
     sleep 5; kill -KILL -- "-$pid" ) >/dev/null 2>&1 &
@@ -85,8 +90,12 @@ run_checks() {
 }
 
 check() {
-  [ $# -eq 3 ] || fail "usage: check <default-branch> <job-id> <round-dir>"
-  local default="$1" job="$2" round="$3"
+  [ $# -eq 4 ] || [ $# -eq 5 ] || fail "usage: check <default-branch> <job-id> <round-dir> <quick|full> [<since>]"
+  local default="$1" job="$2" round="$3" mode="$4" since="${5:-}"
+  case "$mode" in quick|full) ;; *) fail "mode must be quick or full, not '$mode'" ;; esac
+  case "$since" in ''|[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]*) ;;
+    *) fail "<since> must be a commit sha" ;; esac
+  case "$since" in *[!0-9a-f]*) fail "<since> must be a commit sha" ;; esac
   local base_ref="origin/$default"
   git rev-parse --verify -q "$base_ref^{commit}" >/dev/null || fail "$base_ref not found; run git fetch"
   git show "$base_ref:factory/checks.sh" > "$work/checks.sh" 2>/dev/null ||
@@ -101,6 +110,21 @@ check() {
 
   git diff --name-only "$base" HEAD > "$round/files.txt"
   git diff --no-color --no-ext-diff "$base" HEAD > "$round/diff.patch"
+  cp "$round/files.txt" "$work/files.txt"
+
+  # The fix diff: what changed since the last review round, so reviewers who
+  # already passed the job can be skipped or recheck only this.
+  local since_sha=none fix_risk=none
+  rm -f "$round/fix.patch" "$round/fix-files.txt"
+  if [ -n "$since" ]; then
+    if git merge-base --is-ancestor "$since" HEAD 2>/dev/null; then
+      since_sha="$(git rev-parse "$since")"
+      git diff --name-only "$since_sha" HEAD > "$round/fix-files.txt"
+      git diff --no-color --no-ext-diff "$since_sha" HEAD > "$round/fix.patch"
+    else
+      add "No fix diff" "$since is not an ancestor of HEAD, so every reviewer must review the full diff."
+    fi
+  fi
 
   if [ "$branch" != "factory/$job" ]; then
     raise RED; add "Wrong branch" "On '$branch'; the job branch is factory/$job."
@@ -145,15 +169,23 @@ check() {
   if [ -n "$hits" ]; then
     risk=HIGH; add "Risky files changed" "$hits"
   fi
+  if [ "$since_sha" != none ]; then
+    hits="$(matching "$work/risky" < "$round/fix-files.txt")"
+    if [ -n "$hits" ]; then
+      fix_risk=HIGH; add "Risky files changed by the fix" "$hits"
+    else
+      fix_risk=LOW
+    fi
+  fi
 
   if [ "$status" = BLOCKED ]; then
     add "checks.sh" "Not run, because the job is blocked."
   else
     limit="$(section timeout | head -n 1)"
     case "$limit" in ''|*[!0-9]*) limit=1800 ;; esac
-    run_checks "$limit"
+    run_checks "$limit" "$mode" "$base"
     [ "$checks_rc" -eq 0 ] || raise RED
-    add "checks.sh (from $base_ref, exit $checks_rc)" "$(tail -n 80 "$work/checks.out")"
+    add "checks.sh $mode (from $base_ref, exit $checks_rc)" "$(tail -n 80 "$work/checks.out")"
   fi
 
   {
@@ -161,6 +193,9 @@ check() {
     echo "COMMIT: $sha"
     echo "RISK: $risk"
     echo "BASE: $base"
+    echo "MODE: $mode"
+    echo "SINCE: $since_sha"
+    echo "FIX_RISK: $fix_risk"
     echo
     cat "$report"
   } > "$round/checks.md"
@@ -199,5 +234,5 @@ can_automerge() {
 case "${1:-}" in
   check) shift; check "$@"; exit $? ;;
   can-automerge) shift; can_automerge "$@" ;;
-  *) fail "usage: gate.sh check <default> <job-id> <round-dir> | can-automerge <default>" ;;
+  *) fail "usage: gate.sh check <default> <job-id> <round-dir> <quick|full> [<since>] | can-automerge <default>" ;;
 esac
