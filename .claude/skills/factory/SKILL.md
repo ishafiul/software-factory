@@ -266,6 +266,11 @@ factory/update-report.md. Never run this while factory/.lock exists.
      block.
    Show the user each merged file as a diff against the old one. After they
    agree, delete the `.factory-new` file.
+   Then the extra reviewers: every reviewer in config.md whose agent file the
+   factory does not ship (for example ui, rust or contract). The script does
+   not touch them. Rewrite each from the new code.md, keeping only its own
+   name, description, model and "Check:" list, so it gets the same reading
+   rules, output rules and recheck mode. Show each as a diff.
 3. For each file under "No longer part of the factory, but changed in this
    project", explain what replaced it (for example quality was merged into
    code) and ask the user. Usually: move its project-specific checks into
@@ -273,8 +278,10 @@ factory/update-report.md. Never run this while factory/.lock exists.
    factory/config.md.
 4. Bring the project files up to the formats in setup.md: factory/config.md
    (for example a missing Recheck column in Reviewers: add it with the
-   defaults setup.md gives; remove rows for reviewers whose agent file no
-   longer exists), and project-facts.md where the new formats need facts
+   defaults setup.md gives; split a pattern with alternation, written as
+   `\|` or `|`, into comma-separated items, so `^a/(x\|y)/` becomes
+   `^a/x/, ^a/y/`; remove rows for reviewers whose agent file no longer
+   exists), and project-facts.md where the new formats need facts
    it lacks. Show each change before writing it.
 5. Prove it as setup.md step 4 says: both check modes.
 6. Delete factory/update-report.md. List the changed files and ask the user
