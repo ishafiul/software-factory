@@ -229,16 +229,6 @@ a data migration, adds a dependency or permission, leaves a criterion
 untested, rests on an unanswered spec question, departs from the design, or
 does more than the spec asked.
 
-## In bb
-
-The bb plugin in [bb-plugin-software-factory](bb-plugin-software-factory/README.md)
-adds a **Factory** board to bb: every project's jobs as kanban cards by stage,
-a Projects menu to show or hide projects, a badge for jobs that need you, and
-one-click setup. New bb projects get the factory files automatically.
-
-    cd bb-plugin-software-factory
-    npm install --include=dev && bb plugin build && bb plugin install . --yes
-
 ## Install
 
 From this folder, with `APP` set to your repo:
@@ -279,7 +269,7 @@ repository, then from this folder:
 
 The project must have no uncommitted changes and no running job. The script
 compares each factory file in the project with every version the factory has
-shipped (from this repository's history, including the bb plugin's copies):
+shipped (from this repository's history):
 
 | The project's file | What happens |
 |---|---|
