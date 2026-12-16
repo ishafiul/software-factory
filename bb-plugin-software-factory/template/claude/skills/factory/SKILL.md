@@ -11,6 +11,7 @@ when the user agrees, factory/architecture*.md.
 ## Commands
 
     /factory setup                     adapt the factory to this project
+    /factory update                    finish an update made by scripts/update-project.sh
     /factory architect <idea or goal>  design the product and plan its features
     /factory P<1-6> <feature>          run a new job
     /factory next                      run the first unchecked item in factory/backlog.md
@@ -240,6 +241,46 @@ GREEN. Never merge. Release the lock.
    - Otherwise: switch to the job branch and resume the saved builder with
      rework.md. If that fails, spawn a new builder with the saved model (opus
      for P3/P4). Continue from Gate.
+
+## update
+The software factory's `scripts/update-project.sh` has already replaced every
+factory file this project never changed. It saved the new version of each
+file the project did change as `<file>.factory-new`, and listed everything in
+factory/update-report.md. Never run this while factory/.lock exists.
+
+1. Read factory/update-report.md. If it is missing, tell the user to run the
+   script first and stop.
+2. For each "Needs merge" file, merge `<file>.factory-new` into `<file>`.
+   Start from the new version, then put back the project's own parts from
+   the old one. Never drop a factory rule or section of the new version to
+   keep an old line.
+   - Agents: the "Check:" lists and project-specific steps setup wrote.
+     Extra reviewers that were copied from code.md also get code.md's new
+     structure, with their own name, description and checks.
+   - factory/checks.sh: the project's commands. If the old file has a single
+     `run()`, its body becomes `run_full()`, and write `run_quick()` as
+     setup.md step 2 says.
+   - factory/guard.conf: every line of the new version plus every line the
+     project added.
+   - .claude/settings.json: the project's settings plus the factory's hooks
+     block.
+   Show the user each merged file as a diff against the old one. After they
+   agree, delete the `.factory-new` file.
+3. For each file under "No longer part of the factory, but changed in this
+   project", explain what replaced it (for example quality was merged into
+   code) and ask the user. Usually: move its project-specific checks into
+   the agent that replaced it, delete it, and remove its row from
+   factory/config.md.
+4. Bring the project files up to the formats in setup.md: factory/config.md
+   (for example a missing Recheck column in Reviewers: add it with the
+   defaults setup.md gives; remove rows for reviewers whose agent file no
+   longer exists), and project-facts.md where the new formats need facts
+   it lacks. Show each change before writing it.
+5. Prove it as setup.md step 4 says: both check modes.
+6. Delete factory/update-report.md. List the changed files and ask the user
+   to review them, then commit and push them to the default branch: the gate
+   and hook read from origin, so jobs use the new version only after that.
+   Tell them to start a new session so the new agents and hook load.
 
 ## architect <idea or goal>
 Spawn architect in product mode. Save its document as

@@ -269,11 +269,41 @@ Needs Claude Code, git, python3, a GitHub repo, and `gh` signed in.
    required approvals. Without these, P5/P6 jobs open a PR and stop.
 5. Start a new session before the first job, so the agents and hook load.
 
+## Update a project
+
+When the factory changes, update projects that already have it. Pull this
+repository, then from this folder:
+
+    scripts/update-project.sh --dry-run /path/to/your/project   # see what would change
+    scripts/update-project.sh /path/to/your/project
+
+The project must have no uncommitted changes and no running job. The script
+compares each factory file in the project with every version the factory has
+shipped (from this repository's history, including the bb plugin's copies):
+
+| The project's file | What happens |
+|---|---|
+| missing | added |
+| a version the factory shipped | replaced with the new one |
+| changed by setup or by you | kept; the new version is saved next to it as `<file>.factory-new` |
+| no longer part of the factory | deleted if unchanged, kept and listed if changed |
+
+`config.md`, `project-facts.md`, `architecture.md`, `backlog.md`,
+`board.json` and `jobs/` are never touched. The script writes
+`factory/update-report.md` and changes only the working tree.
+
+Then open Claude Code in the project and run `/factory update`. It merges each
+`.factory-new` file with the project's own changes (for example your check
+commands and reviewer check lists), brings `config.md` up to the new format,
+runs both check modes, and shows you every change. Commit and push the result
+to the default branch, then start a new session.
+
 ## Commands
 
 | Command | Does |
 |---|---|
 | `/factory setup` | adapt the factory to this project |
+| `/factory update` | finish an update made by `scripts/update-project.sh` |
 | `/factory architect <goal>` | design the product and plan features |
 | `/factory P<n> <feature>` | run a job |
 | `/factory next` | run the next backlog item |
@@ -313,6 +343,7 @@ factory/
   board.json                  job state             (local)
   backlog.md                  feature queue         (local)
   .lock                       the running job       (local)
+  update-report.md            during an update      (local)
   jobs/<job-id>/              one folder per job    (local)
     context.md  spec.md  design.md  build.md  decision.md  rework.md
     round-N/  checks.md  diff.patch  files.txt  review-<name>.md
